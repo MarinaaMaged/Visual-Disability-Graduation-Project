@@ -1,0 +1,10 @@
+.env
+*.env
+__pycache__/
+*.pyc
+models/
+*.pt
+*.bin
+chroma_db/
+arabic-whisper-ct2/
+egyptian_tts_model/

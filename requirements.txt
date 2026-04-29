@@ -1,0 +1,7 @@
+PyMuPDF
+Pillow
+requests
+pytesseract
+python-dotenv
+openai
+sentence-transformers

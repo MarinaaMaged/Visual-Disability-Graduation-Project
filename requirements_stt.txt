@@ -1,0 +1,20 @@
+# Viora STT — Python dependencies
+# Install with: pip install -r requirements_stt.txt
+
+# ── Core (required) ────────────────────────────────────────────
+torch>=2.1.0                  # GPU acceleration (install CUDA version from pytorch.org)
+transformers>=4.40.0          # HuggingFace Whisper (primary backend)
+librosa>=0.10.0               # Audio loading + resampling
+soundfile>=0.12.1             # Audio I/O (librosa dependency)
+numpy>=1.24.0
+
+# ── Microphone recording ───────────────────────────────────────
+sounddevice>=0.4.6            # Cross-platform mic access (Windows / Android)
+
+# ── Speed boost — HIGHLY RECOMMENDED (4x faster inference) ────
+# faster-whisper uses CTranslate2 to run Whisper ~4x faster
+# Requires converting the model once: see SPEED_BOOST.md
+faster-whisper>=1.0.0
+
+# ── Misc ───────────────────────────────────────────────────────
+accelerate>=0.27.0            # Faster model loading on GPU
