@@ -8,3 +8,4 @@ models/
 chroma_db/
 arabic-whisper-ct2/
 egyptian_tts_model/
+.json
