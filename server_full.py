@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import sys
 import os
 import json
@@ -7,19 +9,32 @@ import torch
 from typing import Optional, Any
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.responses import StreamingResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel,Field
 from google import genai
 from google.genai import types
 import io
 import struct
 import time
 
+import logging
+from pathlib import Path
+from typing import Annotated
+import numpy as np
+from search.embedder import Embedder
+from search.settings import settings
+from search.extractor import extract_text
+from search.preprocessor import preprocess_for_embedding,chunk_text
+
 # =========================
 # CORE BRAINS
 # =========================
-from llama_nlu import llama_nlu, load_resources
+#from llama_nlu import llama_nlu, load_resources
+from fanar_nlu import fanar_nlu
 from router import route_nlu_result
 from viora_stt import VioraSTT
+from gemini_tts import GeminiTTS
+from vision import FlorenceViewer
+_embedder: Embedder | None = None
 
 # =========================
 # ASSISTANT BRAINS
@@ -30,7 +45,8 @@ from Agent import (
     document_qa,
     summarize_content,
     generate_study_aid,
-    summarize_chat_history
+    summarize_chat_history,
+    translate_vision_to_egyptian
 )
 
 app = FastAPI()
@@ -41,35 +57,36 @@ app = FastAPI()
 stt_engine: Optional[Any] = None
 tts_engine: Optional[Any] = None
 
+
 client = genai.Client(
     vertexai=True, 
     project='489852129770', 
     location='us-central1'
 )
 
-def write_wav_header(raw_data: bytes, sample_rate: int = 24000):
-    """
-    Ensures the audio data is treated as 16-bit Mono PCM.
-    """
-    num_channels = 1
-    bits_per_sample = 16
-    byte_rate = sample_rate * num_channels * (bits_per_sample // 8)
-    block_align = num_channels * (bits_per_sample // 8)
+# def write_wav_header(raw_data: bytes, sample_rate: int = 24000):
+#     """
+#     Ensures the audio data is treated as 16-bit Mono PCM.
+#     """
+#     num_channels = 1
+#     bits_per_sample = 16
+#     byte_rate = sample_rate * num_channels * (bits_per_sample // 8)
+#     block_align = num_channels * (bits_per_sample // 8)
     
-    # RIFF header: 44 bytes
-    header = struct.pack('<4sI4s4sIHHIIHH4sI',
-        b'RIFF', 36 + len(raw_data), b'WAVE', b'fmt ', 16, 1, 
-        num_channels, sample_rate, byte_rate, block_align, 
-        bits_per_sample, b'data', len(raw_data))
+#     # RIFF header: 44 bytes
+#     header = struct.pack('<4sI4s4sIHHIIHH4sI',
+#         b'RIFF', 36 + len(raw_data), b'WAVE', b'fmt ', 16, 1, 
+#         num_channels, sample_rate, byte_rate, block_align, 
+#         bits_per_sample, b'data', len(raw_data))
     
-    return header + raw_data
+#     return header + raw_data
 
 # =========================
 # STARTUP
 # =========================
 @app.on_event("startup")
 def startup_event():
-    global stt_engine, tts_engine
+    global stt_engine, tts_engine,florence_bot
 
     print("🚀 STARTING VIORA BRAIN SERVER...")
 
@@ -82,8 +99,14 @@ def startup_event():
 
     # TTS Lazy Load
     from viora_tts import VioraTTS
-    tts_engine = VioraTTS(verbose=True)
-    tts_engine.load()
+    # tts_engine = VioraTTS(verbose=True)
+    # tts_engine.load()
+
+    tts_engine = GeminiTTS(
+    project="489852129770",
+    workers=8
+)
+    florence_bot = FlorenceViewer()
     torch.cuda.empty_cache()
 
 
@@ -112,6 +135,11 @@ def clean_florence_output(vision_result: Any, task: str) -> Any:
 
     return str(data)
 
+def _get_embedder() -> Embedder:
+    global _embedder
+    if _embedder is None:
+        _embedder = Embedder()
+    return _embedder
 
 # =========================
 # MODELS
@@ -119,6 +147,8 @@ def clean_florence_output(vision_result: Any, task: str) -> Any:
 class RequestData(BaseModel):
     text: str
 
+class QueryRequest(BaseModel):
+    text: str
 
 class TTSRequest(BaseModel):
     text: str
@@ -152,6 +182,31 @@ class AskForHelpRequest(BaseModel):
     topic: Optional[str] = None
     context_snippet: Optional[str] = None
 
+class ChunkEmbedding(BaseModel):
+    chunk_index: int
+    vector: list[float] = Field(description="L2-normalized embedding for this chunk")
+
+
+class FileEmbeddingResult(BaseModel):
+    filename: str
+    extension: str
+    chunk_count: int
+    chunks: list[ChunkEmbedding]
+    pooled_embedding: list[float] | None = Field(
+        default=None,
+        description="Mean of chunk vectors, then L2-normalized (one vector per file)",
+    )
+    warning: str | None = Field(
+        default=None,
+        description="Set when no text could be extracted or no chunks produced",
+    )
+
+
+class EmbedFilesResponse(BaseModel):
+    embedding_dim: int
+    files: list[FileEmbeddingResult]
+
+
 # =========================
 # ROUTE 1 — STT
 # =========================
@@ -182,137 +237,129 @@ async def transcribe_audio(file: UploadFile = File(...)):
 # ROUTE 2 — NLU
 # =========================
 @app.post("/process")
-def process_text(data: RequestData):
-    print(f"📩 Input: {data.text}")
-
+async def parse_command(request: QueryRequest):
     try:
-        nlu_result = llama_nlu(data.text)
-        command, _ = route_nlu_result(nlu_result)
+        nlu_result = fanar_nlu(request.text)
+        decision, payload = route_nlu_result(nlu_result)
 
-        print("\n" + "=" * 40)
-        print("🧠 FINAL PARSED JSON:")
-        print(json.dumps(nlu_result.model_dump(), indent=4, ensure_ascii=False))
-        print("=" * 40 + "\n")
-
+        #GET EMBEDDING FOR DOCUMENT-RELATED INTENTS
+        embedder = _get_embedder()
+        doc_name = payload.entities.document_name
+        if doc_name:
+            file_name_vec: list[float] = embedder.encode_one(doc_name).astype(np.float64).tolist()
+            payload.entities.embedding = file_name_vec
+        
         return {
             "status": "success",
-            "decision": command,
-            "nlu": nlu_result.model_dump(),
+            "decision": decision,
+            "nlu": {
+                "viora_reply": payload.viora_response,
+                "intent": payload.intent,
+                "confidence": payload.confidence,
+                "entities": payload.entities.model_dump(), # Using full null mapping
+                "needs_clarification": payload.needs_clarification
+            }
         }
-
     except Exception as e:
-        print(f"❌ Text Error: {e}")
-        return {"decision": "UNKNOWN", "error": str(e)}
+        return {"status": "error", "message": str(e)}
+
+
+# def process_text(data: RequestData):
+#     print(f"📩 Input: {data.text}")
+
+#     try:
+#         nlu_result = llama_nlu(data.text)
+#         command, _ = route_nlu_result(nlu_result)
+
+#         print("\n" + "=" * 40)
+#         print("🧠 FINAL PARSED JSON:")
+#         print(json.dumps(nlu_result.model_dump(), indent=4, ensure_ascii=False))
+#         print("=" * 40 + "\n")
+
+#         return {
+#             "status": "success",
+#             "decision": command,
+#             "nlu": nlu_result.model_dump(),
+#         }
+
+#     except Exception as e:
+#         print(f"❌ Text Error: {e}")
+#         return {"decision": "UNKNOWN", "error": str(e)}
 
 
 # =========================
 # ROUTE 3 — TTS
 # =========================
-@app.post("/tts")
-async def text_to_speech(data: TTSRequest):
-    if tts_engine is None:
-        raise HTTPException(status_code=503, detail="TTS Engine not ready")
+# @app.post("/tts")
+# async def text_to_speech(data: TTSRequest):
+#     if tts_engine is None:
+#         raise HTTPException(status_code=503, detail="TTS Engine not ready")
 
-    try:
-        audio_buffer = tts_engine.synthesize(
-            text=data.text,
-            temperature=data.temperature,
-            exaggeration=data.exaggeration,
-        )
+#     try:
+#         audio_buffer = tts_engine.synthesize(
+#             text=data.text,
+#             temperature=data.temperature,
+#             exaggeration=data.exaggeration,
+#         )
 
-        return StreamingResponse(audio_buffer, media_type="audio/wav")
+#         return StreamingResponse(audio_buffer, media_type="audio/wav")
 
-    except Exception as e:
-        print(f"❌ TTS Error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+#     except Exception as e:
+#         print(f"❌ TTS Error: {e}")
+#         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/gemini-tts")
 async def gemini_text_to_speech(data: TTSRequest):
-    start_time = time.perf_counter()  # high precision timer
-
     try:
-        client = genai.Client(
-            vertexai=True, 
-            project='489852129770', 
-            location='us-central1'
-        )
-
-        response = client.models.generate_content(
-            model="gemini-3.1-flash-tts-preview",
-            config=types.GenerateContentConfig(
-                response_modalities=["AUDIO"],
-                speech_config=types.SpeechConfig(
-                    language_code="ar-EG",
-                    voice_config=types.VoiceConfig(
-                        prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                            voice_name='Achernar'
-                        )
-                    )
-                )
-            ),
-            contents=data.text
-        )
-
-        if not response.candidates or not response.candidates[0].content.parts:
-            raise ValueError("No audio data returned from Gemini")
-
-        part = response.candidates[0].content.parts[0]
-
-        raw_audio = part.inline_data.data
-        if isinstance(raw_audio, str):
-            import base64
-            raw_audio = base64.b64decode(raw_audio)
-
-        wav_audio = write_wav_header(raw_audio, sample_rate=24000)
-
-        end_time = time.perf_counter()
-        duration = end_time - start_time
-
-        print(f"⏱️ TTS duration: {duration:.3f} seconds")
+        audio = tts_engine.synthesize(data.text)
 
         return Response(
-            content=wav_audio,
+            content=audio,
             media_type="audio/wav",
             headers={
-                "Content-Length": str(len(wav_audio)),
-                "Content-Disposition": "inline; filename=viora_output.wav",
-                "Accept-Ranges": "bytes",
-                "X-Processing-Time": str(duration)  # optional: expose to client
+                "Content-Disposition": "inline; filename=output.wav"
             }
         )
 
     except Exception as e:
-        end_time = time.perf_counter()
-        duration = end_time - start_time
-
-        print(f"❌ Error: {e}")
-        print(f"⏱️ Failed after: {duration:.3f} seconds")
-
         raise HTTPException(status_code=500, detail=str(e))
-# =========================
-# ROUTE 4 — VISION
-# =========================
-# @app.post("/vision")
-# async def process_image(
-#     file: UploadFile = File(...),
-#     task: str = Form(...),
-#     target_object: Optional[str] = Form(None),
-# ):
-#     print(f"📷 Vision Request. Task: {task}")
+#=========================
+#ROUTE 4 — VISION
+#=========================
+@app.post("/vision")
+async def process_image(file: UploadFile = File(...),):
+    #print(f"📷 Vision Request. Task: {task}")
 
-#     if florence_bot is None:
-#         return {"status": "error", "detail": "Vision not initialized"}
+    if florence_bot is None:
+        return {"status": "error", "detail": "Vision not initialized"}
 
-#     try:
-#         image_bytes = await file.read()
-#         raw_result = florence_bot.analyze(image_bytes, task_prompt=task)
-#         final_result = clean_florence_output(raw_result, task)
+    try:
+        image_bytes = await file.read()
 
-#         return {"status": "success", "result": final_result}
+        task = "<DETAILED_CAPTION>"
 
-#     except Exception as e:
-#         print(f"❌ Vision Error: {e}")
-#         return {"status": "error", "detail": str(e)}
+        # 1. Vision (English / structured)
+        raw_result = florence_bot.analyze(image_bytes, task_prompt=task)
+
+        # 2. Clean → get English text
+        english_text = clean_florence_output(raw_result, task)
+
+        # 3. Safety: ensure it's string
+        if not isinstance(english_text, str):
+            english_text = str(english_text)
+
+        # 4. Translate → Egyptian Arabic
+        arabic_text = translate_vision_to_egyptian(english_text)
+
+        return {
+            "status": "success",
+            "result": arabic_text,
+            "raw": raw_result  # keep for debugging (optional)
+        }
+
+    except Exception as e:
+        print(f"❌ Vision Error: {e}")
+        return {"status": "error", "detail": str(e)}
 
 
 # =========================
@@ -460,6 +507,91 @@ def route_ask_for_help(data: AskForHelpRequest):
         }
     }
 
+def _pool_vectors(vecs: np.ndarray) -> np.ndarray:
+    """Mean-pool rows then L2-normalize."""
+    mean = vecs.mean(axis=0)
+    n = float(np.linalg.norm(mean))
+    if n < 1e-12:
+        return mean.astype(np.float32)
+    return (mean / n).astype(np.float32)
+
+
+@app.post("/embed", response_model=EmbedFilesResponse)
+async def embed_files(
+    files: Annotated[list[UploadFile], File(description="One or more files to embed")],
+) -> EmbedFilesResponse:
+    """
+    Accept multiple uploads (same form field `files`), run the same pipeline as
+    indexing (extract → preprocess → chunk → embed), return vectors without storing.
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="No files uploaded")
+
+    embedder = _get_embedder()
+    out: list[FileEmbeddingResult] = []
+
+    for upload in files:
+        name = upload.filename or "upload"
+        path_obj = Path(name)
+        ext = path_obj.suffix.lower() or ".bin"
+        stem_name = path_obj.name
+
+        tmp_path: Path | None = None
+        try:
+            data = await upload.read()
+            fd, tmp_path_str = tempfile.mkstemp(suffix=ext, prefix="viora_embed_")
+
+            with os.fdopen(fd, "wb") as tmp:
+                tmp.write(data)
+            tmp_path = Path(tmp_path_str)
+
+            raw = extract_text(tmp_path)
+            embed_text = preprocess_for_embedding(raw)
+            chunks = chunk_text(
+                embed_text,
+                chunk_size=settings.chunk_size,
+                overlap=settings.chunk_overlap,
+            )
+
+            warning: str | None = None
+            if not raw.strip():
+                warning = "No text extracted (unsupported or empty file)"
+            elif not chunks:
+                warning = "Text extracted but produced no chunks after preprocessing"
+
+            chunk_models: list[ChunkEmbedding] = []
+            pooled: list[float] | None = None
+
+            if chunks:
+                vecs = embedder.encode(chunks)
+                for i, row in enumerate(vecs):
+                    chunk_models.append(
+                        ChunkEmbedding(chunk_index=i, vector=row.astype(np.float64).tolist())
+                    )
+                pooled = _pool_vectors(vecs).astype(np.float64).tolist()
+
+            out.append(
+                FileEmbeddingResult(
+                    filename=stem_name,
+                    extension=ext,
+                    chunk_count=len(chunk_models),
+                    chunks=chunk_models,
+                    pooled_embedding=pooled,
+                    warning=warning,
+                )
+            )
+        except Exception as exc:
+            logger.exception("Failed to embed %s", name)
+            raise HTTPException(status_code=500, detail=f"Failed to process {name}: {exc}") from exc
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+    return EmbedFilesResponse(embedding_dim=settings.embedding_dim, files=out)
+
 
 # =========================
 # HEALTH CHECK
@@ -468,7 +600,7 @@ def route_ask_for_help(data: AskForHelpRequest):
 def health():
     return {
         "status": "ok",
-        # "vision": florence_bot is not None,
+        "vision": florence_bot is not None,
         "stt": stt_engine is not None,
         "tts": tts_engine is not None,
     }

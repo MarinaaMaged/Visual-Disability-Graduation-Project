@@ -5,7 +5,11 @@ __pycache__/
 models/
 *.pt
 *.bin
+*.pdf
+benchmark_out/
+*.wav
+*.mp3
 chroma_db/
 arabic-whisper-ct2/
 egyptian_tts_model/
-project-fc056ce9-ed14-4213-973-acc1546fc07b.json
+*.json

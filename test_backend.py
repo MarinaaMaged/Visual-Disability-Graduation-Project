@@ -2,6 +2,7 @@ import time
 import os
 import unittest.mock
 from PIL import Image, ImageDraw
+from gemini_tts import GeminiTTS
 
 # --- Mocking LLM Modules for Local Testing (Without Llama/DeepSeek) ---
 # We provide dummy implementations for anything that requires an API or heavy local LLM
@@ -170,6 +171,43 @@ def run_tests():
  
     print(f"\n{BOLD}{GREEN}=== All Local Tests Completed ==={RESET}")
  
+    # ---------------------------------------------------------
+    # TEST 7: Gemini TTS (Real API)
+    # ---------------------------------------------------------
+    print(f"\n{CYAN}[Test 7] Testing Gemini TTS (Chunking + Parallel){RESET}")
+
+    try:
+        tts = GeminiTTS(
+            project="489852129770",
+            workers=2,  # keep low to avoid rate limits in tests
+            verbose=True
+        )
+
+        test_text = (
+            "الشبكات العصبية هي نماذج حاسوبية مستوحاة من الدماغ البشري. "
+            "تستخدم في الذكاء الاصطناعي والتعلم العميق. "
+            "تساعد في حل مشاكل معقدة مثل التعرف على الصور ومعالجة اللغة."
+        )
+
+        start = time.time()
+        audio_bytes = tts.synthesize(test_text)
+        duration = time.time() - start
+
+        output_path = "test_gemini_tts.wav"
+        with open(output_path, "wb") as f:
+            f.write(audio_bytes)
+
+        print(f"{GREEN}TTS Success!{RESET}")
+        print(f"Saved file: {output_path}")
+        print(f"Audio size: {len(audio_bytes)/1024:.2f} KB")
+        print(f"Latency: {duration:.2f}s")
+
+        # Basic validation
+        if len(audio_bytes) < 1000:
+            print(f"{YELLOW}Warning: Audio seems too small (possible failure){RESET}")
+
+    except Exception as e:
+        print(f"{YELLOW}Gemini TTS test failed: {e}{RESET}")
 
 if __name__ == "__main__":
     run_tests()

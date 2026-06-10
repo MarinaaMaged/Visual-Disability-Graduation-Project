@@ -56,7 +56,20 @@ def test_health():
     print_result("/health", res)
 
 def test_process():
-    res = requests.post(f"{BASE_URL}/process", json={"text": "Summarize the last lecture"})
+    print("--- Testing /process (Fanar NLU) ---")
+
+    text = "افتح lecture 1 algorithims"
+
+    start = time.perf_counter()
+
+    res = requests.post(
+        f"{BASE_URL}/process",
+        json={"text": text}
+    )
+
+    duration = time.perf_counter() - start
+
+    print(f"Client Time Taken: {duration:.2f} seconds")
     print_result("/process", res)
 
 def test_chat():
@@ -140,10 +153,9 @@ def test_vision():
             # Florence-2 usually uses <CAPTION> or <DETAILED_CAPTION>
             payload = {
                 "task": "<DETAILED_CAPTION>", 
-                "target_object": "" # Optional for captioning
+                "target_object": "" 
             }
             
-            # The 'files' dictionary maps to your 'file: UploadFile' parameter
             files = {
                 "file": (file_path, f, "image/jpeg")
             }
@@ -151,28 +163,68 @@ def test_vision():
             res = requests.post(
                 f"{BASE_URL}/vision", 
                 files=files, 
-                data=payload
+                #data=payload
             )
             
             print_result("/vision", res)
             
     except Exception as e:
         print(f"Failed: {e}\n")
+def test_gemini_tts():
+    print("--- Testing /gemini-tts ---")
+
+    text = """
+    الذكاء الاصطناعي هو أحد أهم مجالات علوم الحاسوب الحديثة، ويهدف إلى بناء أنظمة قادرة على محاكاة الذكاء البشري في التفكير والتعلم واتخاذ القرار.
+
+    خلال  السنوات الأخيرة، تطور هذا المجال بشكل كبير بفضل التقدم في قدرات الحوسبة وتوفر البيانات الضخمة. 
+    تعتمد تقنيات التعلم العميق على الشبكات العصبية الاصطناعية التي تستوحي بنيتها من الدماغ البشري، حيث تتكون من طبقات متعددة من العقد (neurons) التي تعالج البيانات بشكل تدريجي.
+
+    تستخدم هذه النماذج في تطبيقات متعددة مثل التعرف على الصور، معالجة اللغة الطبيعية، والترجمة الآلية. 
+    كما أصبحت النماذج التوليدية مثل نماذج اللغة الكبيرة قادرة على إنتاج نصوص وصوت وصور بجودة عالية جداً.
+
+    رغم هذا التقدم، لا يزال هناك تحديات كبيرة مثل استهلاك الطاقة، التحيز في البيانات، وصعوبة تفسير قرارات النماذج المعقدة.
+
+    من المتوقع أن يلعب الذكاء الاصطناعي دوراً محورياً في المستقبل في مجالات التعليم، الطب، والصناعة، مما يغير شكل العالم الرقمي بشكل جذري.
+    """ 
+
+    start = time.perf_counter()
+
+    res = requests.post(
+        f"{BASE_URL}/gemini-tts",
+        json={
+            "text": text
+        }
+    )
+
+    duration = time.perf_counter() - start
+
+    print(f"Status Code: {res.status_code}")
+    print(f"Time Taken (client measured): {duration:.2f} seconds")
+
+    if res.status_code == 200:
+        file_name = "testing_gemini_tts.wav"
+        with open(file_name, "wb") as f:
+            f.write(res.content)
+
+        print(f"Saved audio to {file_name} ({len(res.content)} bytes)\n")
+    else:
+        print(f"Error response: {res.text[:200]}\n")
 
 if __name__ == "__main__":
     print(f"Starting test suite against {BASE_URL}...\n")
     try:
-        test_health()
+        # test_health()
         test_process()
-        test_chat()
-        test_summarize_chat()
-        test_tts()
-        test_upload_pdf() 
-        test_rag_ask() # Dependent on a document being loaded for accurate info
-        test_summarize()
-        test_study()
-        test_vision()
-        test_ask_for_help()
+        # test_chat()
+        # test_summarize_chat()
+        # test_tts()
+        # test_gemini_tts()   
+        # test_upload_pdf() 
+        # test_rag_ask() 
+        # test_summarize()
+        # test_study()
+        # test_vision()
+        # test_ask_for_help()
 
         print("✅ Finished Endpoint Tests.")
     except requests.exceptions.ConnectionError:

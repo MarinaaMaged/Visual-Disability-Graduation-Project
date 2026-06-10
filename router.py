@@ -3,74 +3,73 @@ from schemas import NLUResult
 def route_nlu_result(result: NLUResult):
     """
     Decides the 'Next Action' based on the NLU result.
-    Returns: (Command_String, NLUResult)
+    Returns: (Decision_String, NLUResult)
     """
-    entities = result.entities
-    intent = result.intent
     
-    # --- 1. Handle Clarification / Low Confidence ---
-    # If confidence is low or clarification is flagged, send a CLARIFY command
-    if result.needs_clarification or result.confidence < 0.6:
-        return f"CLARIFY_MISSING_INFO_{intent.upper()}", result
+    # 1. Handle Clarification / Low Confidence
+    if result.needs_clarification:
+        if result.intent == "clarification":
+            return "CLARIFY_AMBIGUOUS", result
+        else:
+            return f"CLARIFY_MISSING_INFO_{result.intent.upper()}", result
 
-    # --- 2. CAMERA HARDWARE CONTROL ---
-    if intent == "start_camera":
-        return "EXECUTE_CAMERA_START", result
+    # 2. Handle Unknown Intents
+    if result.intent == "unknown":
+        return "HANDLE_UNKNOWN_REQUEST", result
 
-    if intent == "stop_camera":
-        return "EXECUTE_CAMERA_STOP", result
+    # 3. Intent-Specific Routing Logic
+    entities = result.entities
 
-    # --- 3. VISION INTELLIGENCE (Florence) ---
-    if intent == "analyze_image":
-        if entities.target_object:
-            # User asked "Where is the X?" -> Find Object
-            return "EXECUTE_VISION_FIND_OBJECT", result
-        # User asked "What do you see?" -> Describe Scene
-        return "EXECUTE_VISION_DESCRIBE", result
-
-    if intent == "ocr_request":
-        return "EXECUTE_VISION_OCR", result
-
-    # --- 4. FILE OPERATIONS ---
-    if intent == "open_document":
-        if not entities.document_name:
-             return "CLARIFY_MISSING_INFO_OPEN_DOCUMENT", result
+    if result.intent == "open_document":
         return "EXECUTE_OPEN_FILE", result
         
-    if intent == "search_file":
+    if result.intent == "search_file":
         if not entities.search_query:
             return "CLARIFY_MISSING_QUERY", result
         return "EXECUTE_SEARCH", result
 
-    # --- 5. GENERIC CONTROLS ---
-    if intent == "navigate_document":
+    if result.intent == "navigate_document":
+        has_page = entities.page_number is not None
+        has_dir = entities.navigation_direction is not None
+        
+        if not has_page and not has_dir:
+            return "CLARIFY_NAVIGATION_TARGET", result
+            
         return "EXECUTE_NAVIGATION", result
 
-    if intent == "read_document":
-        action = entities.reading_action.upper() if entities.reading_action else "START"
-        return f"EXECUTE_AUDIO_{action}", result
+    if result.intent == "read_document":
+        if entities.reading_action:
+            return f"EXECUTE_AUDIO_{entities.reading_action.upper()}", result
+        return "CLARIFY_MISSING_ACTION", result
 
-    if intent == "document_qa":
+    if result.intent == "document_qa":
         return "EXECUTE_RAG_QUERY", result
 
-    # --- 6. STUDY AIDS ---
-    if intent == "summarize_content":
-        return "EXECUTE_SUMMARIZE", result
-        
-    if intent == "generate_study_aid":
-        study_type = getattr(entities, "study_aid_type", None)
-        aid_type = study_type.upper() if study_type else "QUIZ"
-        # aid_type = entities.study_aid_type.upper() if getattr(entities, 'study_aid_type', None) else "QUIZ"
-        return f"EXECUTE_GENERATE_{aid_type}", result
-    
-    # --- 7. ASK FOR HELP ---
+    if result.intent == "generate_study_aid":
+        if entities.study_aid_type:
+             return f"EXECUTE_GENERATE_{entities.study_aid_type.upper()}", result
+        return "EXECUTE_GENERATE_QUIZ", result
 
-    if intent == "ask_for_help":
-        return "EXECUTE_ASK_FOR_HELP", result
+    if result.intent == "summarize_content":
+        return "EXECUTE_SUMMARIZATION", result
 
+    if result.intent == "focus_alert_control":
+        if entities.focus_status:
+            return f"EXECUTE_FOCUS_{entities.focus_status.upper()}", result
+        return "CLARIFY_FOCUS_STATUS", result
         
-    # --- 8. FALLBACK ---
-    if intent == "unknown":
-        return "HANDLE_UNKNOWN_REQUEST", result
     
+    if result.intent == "ocr_request":
+        return "EXECUTE_CAMERA_SCAN", result
+        
+    # --- NEW: Scene Description ---
+    if result.intent == "scene_description":
+        return "EXECUTE_SCENE_DESCRIPTION", result
+    
+    if result.intent == "start_camera":
+        return "EXECUTE_CAMERA_START", result
+
+    if result.intent == "stop_camera":
+        return "EXECUTE_CAMERA_STOP", result
+
     return "UNHANDLED_INTENT", result

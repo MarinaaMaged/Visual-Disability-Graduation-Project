@@ -1,0 +1,140 @@
+[Page 1 - Tesseract OCR]
+Advanced Databases
+
+Introduction
+========================================
+[Page 2]
+Course Logistic 
+Teams code
+– 5f5pwqp
+- Email: y.fouad@alexu.edu.eg
+- 01146914325
+2
+========================================
+[Page 3]
+02-24-01416 – Advanced 
+Database Systems 
+Transaction handling, 
+Advanced and embedded SQL, 
+Triggers and stored procedures, 
+Client and server side applications, 
+Efficient storing, accessing, securing and 
+recovering of data, 
+Advanced structures in relational, hybrid, 
+and object oriented databases. 
+3
+========================================
+[Page 4]
+Introduction
+A Database: is a collection of related data.
+Database properties:
+It represents some aspect of the real world
+[miniworld or Universe of Discourse (UoD)]
+It is a logically coherent collection of data with 
+inherent meaning
+It is designed, built and populated with data for 
+specific purpose
+========================================
+[Page 5]
+5
+Some other properties
+A Database can be of any size ranging from few 
+number of records have hundreds or thousands 
+bytes to gigabytes or terabytes
+A Database may be generated and managed 
+manually or it may be computerized
+The computerized choice may be by a group of 
+application programs implemented specifically for 
+that application or by a:
+Database Management System (DBMS)
+========================================
+[Page 6]
+6
+DBMS
+DBMS is: a collection of programs that enables 
+users to create and maintain a database
+It is a general-purpose software system enables 
+us in Defining, Constructing and Manipulating 
+DB:
+Defining: specifying the data types, structures and 
+constraints
+Constructing: storing the data in the DB
+Manipulating: as querying, updating and generating 
+reports
+Database + DBMS                    Database
+========================================
+[Page 7 - Tesseract OCR]
+Database
+System
+
+Users/Programmers
+
+Application Programs/Query
+
+Software to Process
+Queries/Programs
+Software to Access
+Stored Data
+========================================
+[Page 8]
+Terminology
+Term
+Definition
+Entity
+A thing (person, place, event, etc.) which exists 
+outside of the database and is represented in it
+Attribute
+Describes the properties of a particular entity
+Relationship
+Describes the associations between two or more 
+entities
+Normalizatio
+n
+Prevents inefficiency by ensuring no duplicated 
+data in multiple tables
+========================================
+[Page 9 - Gemini OCR]
+Application Interface
+SQL Interpreter
+Query Evaluator
+Plan
+Generator
+Plan
+Optimizer
+Plan
+Executor
+Crash
+Recovery
+Concurrency
+Control
+Transaction
+Manager
+Data Access
+Buffer
+Manager
+Security
+Manager
+File & Index
+Manager
+Database
+Data
+Files
+Index
+Files
+System & Metadata
+Files
+========================================
+[Page 10]
+Database Characteristics
+These characteristics distinguish DB from File-
+processing approach:
+Self-Describing Nature of DB
+Catalog to hold description(Data + Meta-data to describe the 
+DB)
+Insulation between Programs and Data
+program-data independence  ,   program-operation independence
+Data abstraction
+Support Multiple Views of Data
+Multiple derived views – Virtual views
+Sharing Data and Multiuser Transaction Processing
+Concurrency control for OLTP (On-Line Transaction Processing
